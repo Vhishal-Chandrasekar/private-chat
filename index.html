@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Private Encrypted Chat</title>
+
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+  <style>
+    :root{
+      --green:#075E54;
+      --bg:#ece5dd;
+      --chat-bg:#e5ddd5;
+      --mine:#dcf8c6;
+      --other:#fff;
+      --tick-grey:#777;
+      --tick-blue:#0091ff;
+    }
+
+    html,body { margin:0; height:100%; font-family:Segoe UI, Arial; background:var(--bg); }
+
+    #chat-wrapper {
+      height:100vh;
+      max-width:900px;
+      margin:auto;
+      background:white;
+      display:flex;
+      flex-direction:column;
+      box-shadow:0 5px 18px rgba(0,0,0,0.1);
+    }
+
+    #header {
+      background:var(--green);
+      color:white;
+      padding:14px;
+      font-size:18px;
+      font-weight:600;
+    }
+
+    #messages {
+      flex:1;
+      overflow-y:auto;
+      background:var(--chat-bg);
+      padding:14px;
+      display:flex;
+      flex-direction:column;
+      gap:14px;
+    }
+
+    .msg { max-width:75%; display:flex; flex-direction:column; }
+    .me { align-self:flex-end; text-align:right; }
+    .other { align-self:flex-start; text-align:left; }
+
+    .bubble {
+      padding:10px 12px;
+      border-radius:12px;
+      line-height:1.3;
+    }
+    .me .bubble { background:var(--mine); border-top-right-radius:4px; }
+    .other .bubble { background:var(--other); border-top-left-radius:4px; }
+
+    .meta { font-size:11px; margin-top:4px; color:#666; display:flex; gap:6px; }
+    .tick { color:var(--tick-grey); }
+    .tick.blue { color:var(--tick-blue); }
+
+    #typingBar {
+      display:none;
+      padding:6px 12px;
+      font-size:14px;
+      color:#555;
+      background:#f7f7f7;
+    }
+
+    #input-area {
+      display:flex;
+      gap:10px;
+      padding:10px;
+      background:#eee;
+    }
+
+    #msgBox {
+      flex:1;
+      padding:12px;
+      border-radius:22px;
+      border:1px solid #ccc;
+      font-size:15px;
+    }
+
+    #sendBtn {
+      padding:10px 16px;
+      background:var(--green);
+      color:white;
+      border:none;
+      border-radius:20px;
+      cursor:pointer;
+    }
+  </style>
+</head>
+<body>
+
+<div id="chat-wrapper">
+
+  <div id="header">
+  <div style="font-size:18px; font-weight:600;">Secure Chat</div>
+  <div id="statusLine" style="font-size:13px; margin-top:2px; color:#d9fdd3;">
+    Connecting…
+  </div>
+</div>
+
+
+  <div id="messages"></div>
+
+  <div id="typingBar"></div>
+
+  <div id="input-area">
+    <input id="msgBox" placeholder="Type a message…" autocomplete="off">
+    <button id="sendBtn" onclick="sendMessage()">Send</button>
+  </div>
+
+</div>
+
+<script>
+  if (!localStorage.getItem("loggedIn")) {
+    window.location.href = "/login.html";
+  }
+
+  const username = localStorage.getItem("username");
+  const SECRET_KEY = "my-secret-key-12345";
+  const socket = io();
+
+  socket.emit("registerUser", username);
+
+  function genID() {
+    return Date.now().toString(36) + Math.random().toString(36).substring(2,7);
+  }
+
+  function formatTime(ts){
+    const d = new Date(ts);
+    let h = d.getHours();
+    const m = String(d.getMinutes()).padStart(2,"0");
+    const am = h >= 12 ? "PM":"AM";
+    h = (h % 12) || 12;
+    return `${h}:${m} ${am}`;
+  }
+
+  function renderMessage(p) {
+    const { id, text, sender, ts, delivered, seen } = p;
+    let decrypted = "";
+
+    try {
+      decrypted = CryptoJS.AES.decrypt(text, SECRET_KEY).toString(CryptoJS.enc.Utf8);
+    } catch { decrypted = "[decrypt error]"; }
+
+    const isMe = sender === username;
+
+    const row = document.createElement("div");
+    row.className = "msg " + (isMe ? "me" : "other");
+    row.dataset.id = id;
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = decrypted;
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+
+    const time = document.createElement("span");
+    time.textContent = formatTime(ts);
+    meta.appendChild(time);
+
+    if (isMe) {
+      const tick = document.createElement("span");
+      tick.classList.add("tick");
+      if (delivered) tick.innerHTML = "✓✓";
+      else tick.innerHTML = "✓";
+      if (seen) tick.classList.add("blue");
+      meta.appendChild(tick);
+    }
+
+    row.appendChild(bubble);
+    row.appendChild(meta);
+
+    document.getElementById("messages").appendChild(row);
+    document.getElementById("messages").scrollTo({ top:999999, behavior:"smooth" });
+
+    if (!isMe) {
+      socket.emit("msgDeliveredByClient", { id });
+      setTimeout(()=> socket.emit("msgSeenByClient", { id }), 300);
+    }
+  }
+
+  socket.on("chat message", (p) => { renderMessage(p); });
+  socket.on("messageDelivered", ({ id }) => updateTick(id,1));
+  socket.on("msgDeliveredUpdate", ({ id }) => updateTick(id,2));
+  socket.on("msgSeenUpdate", ({ id }) => updateTick(id,3));
+
+  function updateTick(id, status){
+    const msg = document.querySelector(`[data-id='${id}']`);
+    if (!msg) return;
+
+    const tick = msg.querySelector(".tick");
+    if (!tick) return;
+
+    if (status === 1) tick.innerHTML = "✓";
+    if (status === 2) tick.innerHTML = "✓✓";
+    if (status === 3) tick.classList.add("blue");
+  }
+
+  function sendMessage(){
+    const box = document.getElementById("msgBox");
+    const text = box.value.trim();
+    if (!text) return;
+
+    const encrypted = CryptoJS.AES.encrypt(text, SECRET_KEY).toString();
+
+    const payload = {
+      id: genID(),
+      text: encrypted,
+      sender: username,
+      ts: Date.now(),
+      delivered:false,
+      seen:false
+    };
+
+    socket.emit("chat message", payload);
+    box.value = "";
+  }
+
+  document.getElementById("msgBox").addEventListener("keydown", e=>{
+    if (e.key==="Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  // --------------------
+  // TYPING INDICATOR
+  // --------------------
+  let typing = false;
+  let typingTimeout;
+
+  document.getElementById("msgBox").addEventListener("input", ()=>{
+    if (!typing) {
+      socket.emit("typing", { sender: username });
+      typing = true;
+    }
+
+    clearTimeout(typingTimeout);
+    typingTimeout = setTimeout(()=>{
+      socket.emit("stopTyping", { sender: username });
+      typing = false;
+    }, 900);
+  });
+
+  socket.on("typing", ({ sender })=>{
+    if (sender === username) return;
+    const bar = document.getElementById("typingBar");
+    bar.textContent = `${sender} is typing…`;
+    bar.style.display = "block";
+  });
+
+  socket.on("stopTyping", ({ sender })=>{
+    if (sender === username) return;
+    document.getElementById("typingBar").style.display="none";
+  });
+
+  const statusLine = document.getElementById("statusLine");
+let friendName = (username === "you") ? "friend" : "you";
+
+// Show online
+socket.on("userOnline", ({ username }) => {
+  if (username === friendName) {
+    statusLine.textContent = "Online";
+    statusLine.style.color = "#d9fdd3";
+  }
+});
+
+// Show offline + last seen
+socket.on("userOffline", ({ username, lastSeen }) => {
+  if (username === friendName) {
+    const time = formatTime(lastSeen);
+    statusLine.textContent = `Last seen at ${time}`;
+    statusLine.style.color = "#d9fdd3";
+  }
+});
+
+// Typing overrides "Online"
+socket.on("typing", ({ sender }) => {
+  if (sender === friendName) {
+    statusLine.textContent = "Typing…";
+  }
+});
+
+socket.on("stopTyping", ({ sender }) => {
+  if (sender === friendName) {
+    statusLine.textContent = "Online";
+  }
+});
+
+</script>
+
+</body>
+</html>

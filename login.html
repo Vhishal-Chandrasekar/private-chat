@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Login</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f6f6f6; display:flex; height:100vh; align-items:center; justify-content:center; }
+    .box { background:white; padding:24px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.08); width:320px; }
+    input { width:100%; padding:10px; margin:8px 0; box-sizing:border-box; }
+    button { width:100%; padding:10px; background:#075E54; color:white; border:none; border-radius:6px; cursor:pointer; }
+    .note { font-size:12px; color:#666; margin-top:8px; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2 style="margin:0 0 12px 0; text-align:center;">Login to Private Chat</h2>
+
+    <input id="username" placeholder="Choose a username (e.g. you)" />
+    <input id="password" type="password" placeholder="Password" />
+
+    <button onclick="login()">Login</button>
+
+    <div class="note">
+      Default accounts (if you didn't change server.js):<br>
+      <strong>you / 123</strong> and <strong>friend / 456</strong>
+    </div>
+  </div>
+
+  <script>
+    async function login() {
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value;
+
+      if (!username) {
+        alert("Please enter a username");
+        return;
+      }
+
+      try {
+        const res = await fetch("/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password })
+        });
+
+        const data = await res.json();
+
+        if (data.success) {
+          // store login flag and username locally
+          localStorage.setItem("loggedIn", "true");
+          localStorage.setItem("username", username);
+          window.location.href = "/";
+        } else {
+          alert("Invalid username or password");
+        }
+      } catch (err) {
+        alert("Network error. Is the server running?");
+        console.error(err);
+      }
+    }
+
+    // optional: prefill username for convenience in local testing
+    const saved = localStorage.getItem("username");
+    if (saved) document.getElementById("username").value = saved;
+  </script>
+</body>
+</html>
